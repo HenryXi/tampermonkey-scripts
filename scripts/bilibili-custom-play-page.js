@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站自定义播放页
 // @namespace    http://tampermonkey.net/
-// @version      1.1.1
+// @version      1.1.2
 // @description  B站播放页定制：云端时间窗口、右侧推荐、结束页推荐、UP屏蔽、播放保护与乘法答题
 // @author       You
 // @match        https://www.bilibili.com/video/*
@@ -37,6 +37,16 @@
         recommendationCacheKey: 'bilibili_custom_play_page_recommendation_cache',
         recommendationCacheTtl: 12 * 60 * 60 * 1000
     };
+
+    const MULTIPLICATION_TABLE = (() => {
+        const questions = [];
+        for (let right = 1; right <= 9; right++) {
+            for (let left = 1; left <= right; left++) {
+                questions.push({ left, right, answer: left * right });
+            }
+        }
+        return questions;
+    })();
 
     const State = {
         cloudPromise: null,
@@ -957,10 +967,8 @@
             if (stage === 'before' && State.quizBeforeCompleted) return;
             State.quizActive = true;
             State.quizStage = stage;
-            State.quizQuestion = {
-                left: 1 + Math.floor(Math.random() * 9),
-                right: 1 + Math.floor(Math.random() * 9)
-            };
+            const questionIndex = Math.floor(Math.random() * MULTIPLICATION_TABLE.length);
+            State.quizQuestion = MULTIPLICATION_TABLE[questionIndex];
             PlaybackGuard.freezeVideo(Dom.playerVideo());
             let mask = document.getElementById('custom-play-page-quiz-mask');
             if (!mask) {
@@ -1001,7 +1009,7 @@
         submit(input, mask) {
             const answer = Number(input.value.trim());
             const question = State.quizQuestion;
-            if (!question || answer !== question.left * question.right) {
+            if (!question || answer !== question.answer) {
                 input.value = '';
                 input.style.borderColor = '#ef4444';
                 input.animate([
