@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         B站自定义播放页
 // @namespace    http://tampermonkey.net/
-// @version      1.0.14
-// @description  B站播放页定制：云端时间窗口、右侧推荐、结束页推荐、UP屏蔽与播放保护
+// @version      1.1.1
+// @description  B站播放页定制：云端时间窗口、右侧推荐、结束页推荐、UP屏蔽、播放保护与乘法答题
 // @author       You
 // @match        https://www.bilibili.com/video/*
 // @match        https://www.bilibili.com/list/*
@@ -30,7 +30,7 @@
         defaultBlockedUpMids: ['39977118', '1391326193', '3546954380348053', '6057259'],
         rightRecommendCount: 15,
         endRecommendCount: 6,
-        minFollowerCount: 100000,
+        minFollowerCount: 50000,
         uploaderPageSize: 30,
         uploaderRequestInterval: 1500,
         uploaderMaxRetries: 2,
@@ -52,7 +52,20 @@
         playbackGateHandler: null,
         playerBlockObserver: null,
         playerBlockPlayHandler: null,
-        playerBlockMessage: ''
+        playerBlockMessage: '',
+        quizActive: false,
+        quizStage: null,
+        quizVideo: null,
+        quizProgressInterval: null,
+        quizPlayHandler: null,
+        quizInteractionHandler: null,
+        quizQuestion: null,
+        quizBeforeCompleted: false,
+        quizNextTime: 5 * 60,
+        quizNeedsAnswer: false,
+        quizOwnerMid: null,
+        quizBvid: null,
+        quizRunId: 0
     };
 
     function injectBaseStyles() {
@@ -816,7 +829,7 @@
             if (Util.getBvid() !== bvid) return { allow: false, reason: 'route_changed' };
             if (!ownerMid) {
                 this.showPlayerBlock();
-                return { allow: false, reason: 'missing_owner' };
+                return { allow: false, reason: 'missing_owner', ownerMid: null, needsQuiz: false };
             }
 
             const blockedMids = cloudConfig.blockedUpMids || Config.defaultBlockedUpMids;
@@ -829,12 +842,18 @@
 
             if (shouldShowRemoved) {
                 this.showPlayerBlock();
-                return { allow: false, reason: 'removed' };
+                return { allow: false, reason: 'removed', ownerMid, needsQuiz: false };
             }
 
             this.removePlayerBlock();
             this.releaseVideo(video);
-            return { allow: true, reason: 'allowed' };
+            const targetMids = cloudConfig.targetUpMids || Config.defaultTargetUpMids;
+            return {
+                allow: true,
+                reason: 'allowed',
+                ownerMid,
+                needsQuiz: !targetMids.includes(ownerMid)
+            };
         }
     };
 
@@ -895,6 +914,183 @@
             if (Util.getBvid() !== bvid) return;
             State.allowedBvid = bvid;
             PlaybackGuard.cleanupFrozenVideos();
+        }
+    };
+
+    const QuizGate = {
+        start(runId, bvid, ownerMid, cloudConfig) {
+            this.stop();
+            const targetMids = cloudConfig.targetUpMids || Config.defaultTargetUpMids;
+            State.quizRunId = runId;
+            State.quizBvid = bvid;
+            State.quizOwnerMid = ownerMid;
+            State.quizNeedsAnswer = !targetMids.includes(String(ownerMid));
+            State.quizBeforeCompleted = false;
+            State.quizNextTime = 5 * 60;
+            if (!State.quizNeedsAnswer) return false;
+
+            this.bindPlayGuard(runId, bvid);
+            this.showQuestion('before');
+            return true;
+        },
+
+        bindPlayGuard(runId, bvid) {
+            State.quizPlayHandler = event => {
+                if (!State.quizActive || runId !== State.routeRunId || Util.getBvid() !== bvid) return;
+                if (event.target?.tagName === 'VIDEO') {
+                    event.preventDefault();
+                    PlaybackGuard.freezeVideo(event.target);
+                }
+            };
+            State.quizInteractionHandler = event => {
+                if (!State.quizActive || event.target?.closest('#custom-play-page-quiz-mask')) return;
+                event.preventDefault();
+                event.stopPropagation();
+            };
+            document.addEventListener('play', State.quizPlayHandler, true);
+            ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'keydown'].forEach(type => {
+                document.addEventListener(type, State.quizInteractionHandler, true);
+            });
+        },
+
+        showQuestion(stage) {
+            if (stage === 'before' && State.quizBeforeCompleted) return;
+            State.quizActive = true;
+            State.quizStage = stage;
+            State.quizQuestion = {
+                left: 1 + Math.floor(Math.random() * 9),
+                right: 1 + Math.floor(Math.random() * 9)
+            };
+            PlaybackGuard.freezeVideo(Dom.playerVideo());
+            let mask = document.getElementById('custom-play-page-quiz-mask');
+            if (!mask) {
+                mask = document.createElement('div');
+                mask.id = 'custom-play-page-quiz-mask';
+                mask.style.cssText = [
+                    'position:fixed', 'inset:0', 'width:100vw', 'height:100vh',
+                    'z-index:2147483646', 'background:rgba(3,7,18,.94)',
+                    'display:flex', 'align-items:center', 'justify-content:center',
+                    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+                    'pointer-events:auto', 'user-select:none'
+                ].join(';');
+                document.documentElement.appendChild(mask);
+            }
+            mask.innerHTML = `
+                <form id="custom-play-page-quiz-form" style="box-sizing:border-box;width:min(460px,calc(100vw - 40px));padding:36px 30px;border-radius:22px;background:#111827;border:1px solid rgba(148,163,184,.3);box-shadow:0 24px 80px rgba(0,0,0,.55);text-align:center;color:#f9fafb;user-select:text;">
+                    <div style="font-size:42px;line-height:1;margin-bottom:16px;">✏️</div>
+                    <div style="font-size:24px;font-weight:700;margin-bottom:10px;">乘法口诀练习</div>
+                    <div style="font-size:15px;color:#cbd5e1;margin-bottom:24px;">答对后视频会自动继续播放</div>
+                    <div style="display:flex;align-items:center;justify-content:center;gap:10px;font-size:32px;font-weight:700;margin-bottom:22px;">
+                        <span>${State.quizQuestion.left} × ${State.quizQuestion.right} =</span>
+                        <input id="custom-play-page-quiz-input" inputmode="numeric" autocomplete="off" aria-label="乘法题答案" style="width:86px;padding:8px 10px;border:2px solid #64748b;border-radius:8px;background:#f8fafc;color:#111827;font-size:28px;text-align:center;outline:none;" />
+                    </div>
+                    <button type="submit" style="width:100%;padding:11px 16px;border:0;border-radius:8px;background:#00aeec;color:white;font-size:16px;font-weight:700;cursor:pointer;">提交答案</button>
+                    <div id="custom-play-page-quiz-error" style="min-height:22px;margin-top:12px;color:#f87171;font-size:14px;"></div>
+                </form>
+            `;
+            const form = mask.querySelector('#custom-play-page-quiz-form');
+            const input = mask.querySelector('#custom-play-page-quiz-input');
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                this.submit(input, mask);
+            });
+            input.focus();
+            this.lockPageScroll();
+        },
+
+        submit(input, mask) {
+            const answer = Number(input.value.trim());
+            const question = State.quizQuestion;
+            if (!question || answer !== question.left * question.right) {
+                input.value = '';
+                input.style.borderColor = '#ef4444';
+                input.animate([
+                    { transform: 'translateX(0)' }, { transform: 'translateX(-8px)' },
+                    { transform: 'translateX(8px)' }, { transform: 'translateX(-5px)' },
+                    { transform: 'translateX(0)' }
+                ], { duration: 300 });
+                mask.querySelector('#custom-play-page-quiz-error').textContent = '答案不正确，请再试一次';
+                input.focus();
+                return;
+            }
+
+            const stage = State.quizStage;
+            if (stage === 'before') State.quizBeforeCompleted = true;
+            State.quizActive = false;
+            State.quizStage = null;
+            State.quizQuestion = null;
+            mask.remove();
+            this.unlockPageScroll();
+            const video = Dom.playerVideo();
+            PlaybackGuard.releaseVideo(video);
+            if (stage === 'before') {
+                PlaybackGate.allow(State.quizBvid);
+                MiniPlayerGuard.start();
+            }
+            video?.play().catch(() => {});
+            if (stage === 'before') this.startProgressTracking(State.quizRunId, State.quizBvid);
+        },
+
+        startProgressTracking(runId, bvid) {
+            clearInterval(State.quizProgressInterval);
+            const check = () => {
+                if (runId !== State.routeRunId || Util.getBvid() !== bvid || !State.quizNeedsAnswer || State.quizActive) return;
+                const video = Dom.playerVideo();
+                if (!video || !Number.isFinite(video.currentTime)) return;
+                if (video.currentTime >= State.quizNextTime) {
+                    State.quizNextTime = video.currentTime + 5 * 60;
+                    this.showQuestion('minute');
+                }
+            };
+            State.quizProgressInterval = setInterval(check, 500);
+            check();
+        },
+
+        lockPageScroll() {
+            if (!document.documentElement.dataset.customPlayPageQuizOverflow) {
+                document.documentElement.dataset.customPlayPageQuizOverflow = document.documentElement.style.overflow || ' ';
+            }
+            if (document.body && !document.body.dataset.customPlayPageQuizOverflow) {
+                document.body.dataset.customPlayPageQuizOverflow = document.body.style.overflow || ' ';
+            }
+            document.documentElement.style.overflow = 'hidden';
+            if (document.body) document.body.style.overflow = 'hidden';
+        },
+
+        unlockPageScroll() {
+            const htmlOverflow = document.documentElement.dataset.customPlayPageQuizOverflow;
+            if (htmlOverflow) {
+                document.documentElement.style.overflow = htmlOverflow === ' ' ? '' : htmlOverflow;
+                delete document.documentElement.dataset.customPlayPageQuizOverflow;
+            }
+            const bodyOverflow = document.body?.dataset.customPlayPageQuizOverflow;
+            if (bodyOverflow) {
+                document.body.style.overflow = bodyOverflow === ' ' ? '' : bodyOverflow;
+                delete document.body.dataset.customPlayPageQuizOverflow;
+            }
+        },
+
+        stop() {
+            State.quizActive = false;
+            State.quizStage = null;
+            State.quizQuestion = null;
+            State.quizNeedsAnswer = false;
+            State.quizNextTime = 5 * 60;
+            State.quizOwnerMid = null;
+            State.quizBvid = null;
+            State.quizRunId = 0;
+            clearInterval(State.quizProgressInterval);
+            State.quizProgressInterval = null;
+            if (State.quizPlayHandler) document.removeEventListener('play', State.quizPlayHandler, true);
+            if (State.quizInteractionHandler) {
+                ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'keydown'].forEach(type => {
+                    document.removeEventListener(type, State.quizInteractionHandler, true);
+                });
+            }
+            State.quizPlayHandler = null;
+            State.quizInteractionHandler = null;
+            document.getElementById('custom-play-page-quiz-mask')?.remove();
+            this.unlockPageScroll();
         }
     };
 
@@ -1137,8 +1333,12 @@
             precheck.stop();
             if (runId !== State.routeRunId || Util.getBvid() !== bvid) return;
             if (guardResult.allow) {
-                PlaybackGate.allow(bvid);
-                MiniPlayerGuard.start();
+                if (guardResult.needsQuiz) {
+                    QuizGate.start(runId, bvid, guardResult.ownerMid, cloudConfig);
+                } else {
+                    PlaybackGate.allow(bvid);
+                    MiniPlayerGuard.start();
+                }
             }
 
             this.renderRecommendations(runId, bvid, cloudConfig).catch(error => {
@@ -1156,6 +1356,7 @@
                 State.cloudPromise = null;
                 State.endListenerVideo = null;
                 PlaybackGate.reset();
+                QuizGate.stop();
                 MiniPlayerGuard.stop();
                 PlaybackGuard.removeCloudBlock();
                 PlaybackGuard.removePlayerBlock();
