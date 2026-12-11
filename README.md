@@ -9,7 +9,6 @@
 | [B站显示UP主粉丝数](scripts/bilibili-show-fans-count.user.js) | bilibili.com 首页、搜索页 | 在首页和搜索页每个视频卡片下方显示UP主的粉丝数 |
 | [B站自定义播放页](scripts/bilibili-custom-play-page.js) | bilibili.com 视频播放页、列表播放页 | 新版播放页定制脚本：云端时间窗口、右侧推荐、结束页推荐、UP屏蔽、推荐缓存、禁用迷你播放器、非指定UP主乘法答题 |
 | [B站历史记录BV导出](scripts/bilibili-history-export.user.js) | bilibili.com 历史记录页 | 自动分页读取全部可用观看历史，去重并导出BV号TXT文件 |
-| [B站离线缓存播放](scripts/bilibili-offline-cache.user.js) | bilibili.com 视频播放页、列表播放页 | 播放时在后台按当前清晰度缓存视频，自动保存为本地 MP4（只保留最近一个），断网后可用系统播放器观看 |
 | [B站课程隐藏购买提醒](scripts/bilibili-cheese-remove-toast.user.js) | bilibili.com 课程播放页 | 隐藏课程播放页的购买提醒弹窗 |
 | [B站自定义首页](scripts/bilibili-custom-homepage.user.js) | api.bilibili.com 推荐接口 | 拦截推荐API，用自定义页面展示视频列表，过滤短视频并按时长排序 |
 | [Mify Token 用量可视化](scripts/mify-token-quota-progress.user.js) | service.mify.mioffice.cn quota 接口 | 访问 quota 接口时，将 JSON 渲染为 token 用量进度和当月时间进度对比页面 |
@@ -64,34 +63,6 @@ TXT 文件每行包含一个去重后的 BV 号，顺序为最近观看到更早
 
 如果请求超时、网络失败、账号未登录或 B 站接口返回错误，脚本会立即停止并提示失败原因，不会下载不完整的文件。
 
-## B站离线缓存播放
-
-为什么保存成本地文件：断网后刷新页面，浏览器只会显示自己的“无法访问此网站”错误页，B 站页面和油猴脚本都不会运行。浏览器里的缓存（IndexedDB）只有 bilibili.com 的页面能读取，所以这时缓存虽然还在，却没有页面能把它取出来。保存成 MP4 文件后，不依赖浏览器也能观看。
-
-安装 `scripts/bilibili-offline-cache.user.js` 后，打开视频播放页：
-
-1. 脚本会在后台按当前播放的清晰度下载视频和音频，播放器右上角显示缓存进度
-2. 下载完成后，脚本把音视频合并成一个 MP4，保存为下载目录下的 `bilibili-offline/latest.mp4`，同时写入 `latest.txt`，里面记录视频标题、地址和保存时间
-3. 断网或刷新页面后打不开 B 站时，用系统播放器（QuickTime、IINA、VLC 等）打开 `latest.mp4` 观看
-4. 如果下载到一半断网，脚本会先把已下载的部分保存为 `latest.mp4`，`latest.txt` 中会写明保存到了第几分钟；网络恢复后继续下载，下载完成后再用完整文件覆盖
-5. 不刷新页面的情况下，断网后 B 站播放器的缓冲用完时会自动切换到离线缓存继续播放，网络恢复后点击「回到在线播放」即可切回
-
-首次使用需要修改 Tampermonkey 设置，否则文件不会覆盖，而是保存成 `latest (1).mp4`、`latest (2).mp4`……：
-
-1. 打开 Tampermonkey 管理面板 →「设置」，把顶部「配置模式」改为「高级」
-2. 在「下载 BETA」中把「下载模式」设为「浏览器 API」，浏览器询问下载权限时选择允许
-3. 在同一处的「白名单文件扩展名」中加入 `.mp4` 和 `.txt`（默认已包含的话可以跳过）
-4. 关闭浏览器设置中的「下载前询问每个文件的保存位置」，否则每次保存都会弹窗
-
-限制：
-
-- 本地只保留最近一个视频：每次打开新视频、切换分 P 或切换清晰度，都会重新下载，下载完成后覆盖 `latest.mp4`
-- 正在用系统播放器播放 `latest.mp4` 时，如果浏览器里又打开了其他视频，文件可能会被覆盖；断网后不要再打开新视频
-- 如果在合并保存 MP4 的过程中切换到其他视频，前一个视频不会被保存
-- 后台下载会额外占用一份带宽
-- 不支持 DRM 加密的番剧、付费内容和 FLV 格式视频
-- Tampermonkey 5.5.6232 之前的版本在覆盖文件时有 bug，请更新到最新版
-
 ## 目录结构
 
 ```
@@ -101,7 +72,6 @@ tampermonkey-scripts/
     ├── bilibili-show-fans-count.user.js          # B站首页/搜索页显示UP主粉丝数
     ├── bilibili-custom-play-page.js              # B站新版播放页定制脚本
     ├── bilibili-history-export.user.js            # B站历史记录BV导出
-    ├── bilibili-offline-cache.user.js            # B站离线缓存播放
     ├── bilibili-cheese-remove-toast.user.js      # B站课程播放页隐藏购买提醒
     ├── bilibili-custom-homepage.user.js          # B站自定义首页（拦截推荐API）
     └── mify-token-quota-progress.user.js         # Mify token 用量与当月时间进度可视化
